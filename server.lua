@@ -10,6 +10,20 @@ local function getPlayerAndCitizenId(playerId)
     return Player, Player.PlayerData.citizenid
 end
 
+local function isValidAmount(amount)
+    amount = tonumber(amount)
+    return amount ~= nil and amount > 0
+end
+
+local function hasAccountAccess(Player, accountName)
+    local account = Accounts[accountName]
+    if not account then return false end
+    local PlayerData = Player.PlayerData
+    if account.account_type == 'job' then return PlayerData.job.name == accountName and PlayerData.job.isboss end
+    if account.account_type == 'gang' then return PlayerData.gang.name == accountName and PlayerData.gang.isboss end
+    return account.citizenid == PlayerData.citizenid or (account.users and string.find(account.users, PlayerData.citizenid, 1, true) ~= nil)
+end
+
 local function GetNumberOfAccounts(citizenid)
     local numberOfAccounts = 0
     for _, account in pairs(Accounts) do
@@ -93,6 +107,7 @@ end
 exports('CreateBankStatement', CreateBankStatement)
 
 local function AddMoney(accountName, amount, reason)
+    if not isValidAmount(amount) then return false end
     if not reason then reason = 'External Deposit' end
     local newStatement = {
         amount = amount,
@@ -115,6 +130,7 @@ exports('AddMoney', AddMoney)
 exports('AddGangMoney', AddMoney)
 
 local function RemoveMoney(accountName, amount, reason)
+    if not isValidAmount(amount) then return false end
     if not reason then reason = 'External Withdrawal' end
     local newStatement = {
         amount = amount,
@@ -214,6 +230,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:withdraw', function(source, c
     if not Player or not citizenid then return cb({ success = false, message = Lang:t('error.error') }) end
     local accountName = data.accountName
     local withdrawAmount = tonumber(data.amount)
+    if not isValidAmount(withdrawAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
     local reason = (data.reason ~= '' and data.reason) or 'Bank Withdrawal'
     if accountName == 'checking' then
         local accountBalance = Player.PlayerData.money.bank
@@ -224,10 +241,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:withdraw', function(source, c
         cb({ success = true, message = Lang:t('success.withdraw') })
     end
     if Accounts[accountName] then
-        local job = Player.PlayerData.job
-        local gang = Player.PlayerData.gang
-        if Accounts[accountName].account_type == 'job' and job.name ~= accountName and not job.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
-        if Accounts[accountName].account_type == 'gang' and gang.name ~= accountName and not gang.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
+        if not hasAccountAccess(Player, accountName) then return cb({ success = false, message = Lang:t('error.access') }) end
         local accountBalance = GetAccountBalance(accountName)
         if accountBalance < withdrawAmount then return cb({ success = false, message = Lang:t('error.money') }) end
         if not RemoveMoney(accountName, withdrawAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
@@ -243,6 +257,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:deposit', function(source, cb
     if not Player or not citizenid then return cb({ success = false, message = Lang:t('error.error') }) end
     local accountName = data.accountName
     local depositAmount = tonumber(data.amount)
+    if not isValidAmount(depositAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
     local reason = (data.reason ~= '' and data.reason) or 'Bank Deposit'
     if accountName == 'checking' then
         local accountBalance = Player.PlayerData.money.cash
@@ -253,10 +268,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:deposit', function(source, cb
         cb({ success = true, message = Lang:t('success.deposit') })
     end
     if Accounts[accountName] then
-        local job = Player.PlayerData.job
-        local gang = Player.PlayerData.gang
-        if Accounts[accountName].account_type == 'job' and job.name ~= accountName and not job.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
-        if Accounts[accountName].account_type == 'gang' and gang.name ~= accountName and not gang.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
+        if not hasAccountAccess(Player, accountName) then return cb({ success = false, message = Lang:t('error.access') }) end
         if Player.PlayerData.money.cash < depositAmount then return cb({ success = false, message = Lang:t('error.money') }) end
         Player.RemoveMoney('cash', depositAmount, 'bank account: ' .. accountName .. ' deposit')
         if not AddMoney(accountName, depositAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
@@ -268,11 +280,10 @@ QBCore.Functions.CreateCallback('qb-banking:server:internalTransfer', function(s
     local src = source
     local Player, citizenid = getPlayerAndCitizenId(src)
     if not Player or not citizenid then return cb({ success = false, message = Lang:t('error.error') }) end
-    local job = Player.PlayerData.job
-    local gang = Player.PlayerData.gang
     local fromAccountName = data.fromAccountName
     local toAccountName = data.toAccountName
     local transferAmount = tonumber(data.amount)
+    if not isValidAmount(transferAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
     local reason = (data.reason ~= '' and data.reason) or 'Internal transfer'
     if fromAccountName == 'checking' then
         if Player.PlayerData.money.bank < transferAmount then return cb({ success = false, message = Lang:t('error.money') }) end
@@ -285,8 +296,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:internalTransfer', function(s
         if not CreateBankStatement(src, 'checking', transferAmount, reason, 'withdraw', 'player') then return cb({ success = false, message = Lang:t('error.error') }) end
         cb({ success = true, message = Lang:t('success.transfer') })
     elseif toAccountName == 'checking' then
-        if Accounts[fromAccountName].account_type == 'job' and job.name ~= fromAccountName and not job.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
-        if Accounts[fromAccountName].account_type == 'gang' and gang.name ~= fromAccountName and not gang.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
+        if not hasAccountAccess(Player, fromAccountName) then return cb({ success = false, message = Lang:t('error.access') }) end
         local fromAccountBalance = GetAccountBalance(fromAccountName)
         if fromAccountBalance < transferAmount then return cb({ success = false, message = Lang:t('error.money') }) end
         if not RemoveMoney(fromAccountName, transferAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
@@ -294,8 +304,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:internalTransfer', function(s
         if not CreateBankStatement(src, 'checking', transferAmount, reason, 'deposit', 'player') then return cb({ success = false, message = Lang:t('error.error') }) end
         cb({ success = true, message = Lang:t('success.transfer') })
     else
-        if Accounts[fromAccountName].account_type == 'job' and job.name ~= fromAccountName and not job.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
-        if Accounts[fromAccountName].account_type == 'gang' and gang.name ~= fromAccountName and not gang.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
+        if not hasAccountAccess(Player, fromAccountName) then return cb({ success = false, message = Lang:t('error.access') }) end
         local fromAccountBalance = GetAccountBalance(fromAccountName)
         if fromAccountBalance < transferAmount then return cb({ success = false, message = Lang:t('error.money') }) end
         if not RemoveMoney(fromAccountName, transferAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
@@ -308,13 +317,12 @@ QBCore.Functions.CreateCallback('qb-banking:server:externalTransfer', function(s
     local src = source
     local Player, citizenid = getPlayerAndCitizenId(src)
     if not Player or not citizenid then return cb({ success = false, message = Lang:t('error.error') }) end
-    local job = Player.PlayerData.job
-    local gang = Player.PlayerData.gang
     local toAccountName = data.toAccountNumber
     local toPlayer = exports['qb-core']:GetPlayerByCitizenId(toAccountName)
     if not toPlayer then return cb({ success = false, message = Lang:t('error.error') }) end
     local fromAccountName = data.fromAccountName
     local transferAmount = tonumber(data.amount)
+    if not isValidAmount(transferAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
     local reason = (data.reason ~= '' and data.reason) or 'External transfer'
     if fromAccountName == 'checking' then
         if Player.PlayerData.money.bank < transferAmount then return cb({ success = false, message = Lang:t('error.money') }) end
@@ -324,8 +332,7 @@ QBCore.Functions.CreateCallback('qb-banking:server:externalTransfer', function(s
         if not CreateBankStatement(toPlayer.PlayerData.source, 'checking', transferAmount, reason, 'deposit', 'player') then return cb({ success = false, message = Lang:t('error.error') }) end
         cb({ success = true, message = Lang:t('success.transfer') })
     else
-        if Accounts[fromAccountName].account_type == 'job' and job.name ~= fromAccountName and not job.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
-        if Accounts[fromAccountName].account_type == 'gang' and gang.name ~= fromAccountName and not gang.isboss then return cb({ success = false, message = Lang:t('error.access') }) end
+        if not hasAccountAccess(Player, fromAccountName) then return cb({ success = false, message = Lang:t('error.access') }) end
         local fromAccountBalance = GetAccountBalance(fromAccountName)
         if fromAccountBalance < transferAmount then return cb({ success = false, message = Lang:t('error.money') }) end
         if not RemoveMoney(fromAccountName, transferAmount) then return cb({ success = false, message = Lang:t('error.error') }) end
